@@ -266,7 +266,8 @@ class Handler(BaseHTTPRequestHandler):
             if decision not in ("approve", "reject") or not isinstance(note, str) or len(note) > 240:
                 return self.send_json(400, {"error": "审批值应为 approve 或 reject，备注最多 240 字符"})
             actor = "token-operator" if secret else "local-operator"
-            return self.send_json(*storage.decide(self.server.db_path, route[1], decision, actor, note.strip()))
+            return self.send_json(*storage.decide(self.server.db_path, route[1], decision, actor, note.strip(),
+                                                  reviewed_evidence=body.get("reviewed_evidence")))
         scenario = body.get("scenario")
         node = body.get("node", DEFAULT_NODE)
         if not isinstance(scenario, str) or scenario not in SCENARIOS:

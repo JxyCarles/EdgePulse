@@ -7,6 +7,7 @@ import re
 from time import perf_counter
 from uuid import uuid4
 
+from . import modbus_sim
 from .catalog import DEFAULT_NODE, SCENARIOS, find_runbook
 from .model import READONLY_CHECKS, TRIAGE_FORMAT
 from .systemone import pretriage
@@ -79,6 +80,8 @@ def diagnose(scenario, node=DEFAULT_NODE, *, run=None, emit=None, raw_samples=No
         samples.append(sample)
     telemetry = "通过 MQTT 收到" if observed else "生成"
     sample_label = "消息心跳" if observed else "模拟心跳"
+    if scenario in modbus_sim.SCENARIO_IDS:
+        sample_label = "模拟继电器采样"
     record("遥测", f"{node} {telemetry} {len(samples)} 条{sample_label}。")
     alert = streak >= THRESHOLD
     record("规则", f"连续异常 {streak} 次，阈值 {THRESHOLD} 次。")
@@ -96,7 +99,12 @@ def diagnose(scenario, node=DEFAULT_NODE, *, run=None, emit=None, raw_samples=No
         record("取证", f"读取{sample_label}指标 MET-01、日志 LOG-01 和上下文 CTX-01。")
         result, context = review(suffix)
         case.update(result, context=context)
-        evidence.append({"id": "CTX-01", "kind": "上下文", "title": "同组节点与订阅快照",
+        industrial = context.get("source") == "modbus-simulation"
+        if industrial:
+            case["industrial_simulation"] = True
+            evidence[0].update(title="模拟继电器采样", text=modbus_sim.metric_text(context))
+        context_title = "同轮从站与寄存器快照" if industrial else "同组节点与订阅快照"
+        evidence.append({"id": "CTX-01", "kind": "上下文", "title": context_title,
                          "text": json.dumps(context, ensure_ascii=False, indent=2)})
         status, report = knowledge_report(result, evidence, observed, record)
         facts = [
@@ -172,9 +180,11 @@ def knowledge_report(result, evidence, observed, record):
                                        evidence, result["kb_hits"]):
             raise ValueError("Incomplete exact knowledge references")
         # Shared-link evidence narrows the scope. It does not select a recovery action.
-        if not observed and match["scope"] is None:
+        allows_recovery = match.get("simulated_recovery", match["scope"] is None)
+        if not observed and allows_recovery:
             status = "pending"
-            record("审批", "虚拟网关恢复等待人工决定。")
+            label = "模拟继电器" if match.get("simulated_recovery") else "虚拟网关"
+            record("审批", f"{label}恢复等待人工决定。")
         else:
             status = "observed"
             record("观察", "保留现场证据及恢复判据。")

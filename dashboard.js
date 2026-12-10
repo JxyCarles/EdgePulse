@@ -271,7 +271,7 @@ function renderRun(run) {
   const hostRun = run.source === 'runtime-host';
   const mqttRun = run.source === 'mqtt';
   byId('chart-title').textContent = hostRun ? run.metric_label + '实测指标'
-    : (mqttRun ? '已接收的异常心跳' : '连续异常心跳');
+    : (run.industrial_simulation ? '模拟继电器采样' : (mqttRun ? '已接收的异常心跳' : '连续异常心跳'));
   byId('threshold').textContent = hostRun
     ? `告警水位 ${run.threshold}% · 恢复水位低于 ${run.recovery_threshold}%`
     : `阈值 ${run.threshold} 次 · ${mqttRun ? 'MQTT 订阅' : (run.samples.length ? (run.alert ? '注入时触发告警' : '未触发告警') : '等待采样')}`;
@@ -305,7 +305,11 @@ function renderRun(run) {
   check.hidden = !model?.next_check;
   check.textContent = model?.next_check || '';
   byId('model-citations').replaceChildren(...citationButtons(model?.citations || []));
-  if (changing) byId('approval-note').value = '';
+  if (changing) {
+    byId('approval-note').value = '';
+    byId('reviewed-evidence').checked = false;
+  }
+  byId('industrial-review').hidden = !run.industrial_simulation;
   byId('approval').hidden = run.status !== 'pending';
   const audit = run.approval;
   byId('decision').textContent = audit
@@ -401,12 +405,16 @@ async function loadHistory(append = false) {
   }
 }
 
+let runbookSearchVersion = 0;
+
 async function searchRunbooks() {
+  const version = ++runbookSearchVersion;
   const results = byId('runbook-results');
   const query = encodeURIComponent(byId('runbook-query').value);
   const scope = byId('runbook-scope').value;
   try {
     const data = await api('api/' + scope + '?q=' + query);
+    if (version !== runbookSearchVersion) return;
     results.replaceChildren(...data.items.map(item => {
       if (scope === 'knowledge') return knowledgeDetails(item);
       const details = document.createElement('details');
@@ -415,7 +423,7 @@ async function searchRunbooks() {
     }));
     if (!data.items.length) results.textContent = '没有匹配的手册。';
   } catch (error) {
-    results.textContent = error.message;
+    if (version === runbookSearchVersion) results.textContent = error.message;
   }
 }
 
@@ -461,6 +469,11 @@ byId('inject-form').addEventListener('submit', async event => {
 
 decisionButtons.forEach(button => button.addEventListener('click', async () => {
   if (!currentRun || submitting) return;
+  const reviewed = currentRun.industrial_simulation && byId('reviewed-evidence').checked;
+  if (currentRun.industrial_simulation && button.dataset.decision === 'approve' && !reviewed) {
+    feedback('请先核验本轮指标、日志与上下文。');
+    return;
+  }
   const runId = currentRun.id;
   const version = viewVersion;
   submitting = true;
@@ -468,7 +481,8 @@ decisionButtons.forEach(button => button.addEventListener('click', async () => {
   decisionButtons.forEach(item => { item.disabled = true; });
   try {
     await api(`api/runs/${runId}/decision`, {
-      decision: button.dataset.decision, note: byId('approval-note').value
+      decision: button.dataset.decision, note: byId('approval-note').value,
+      reviewed_evidence: reviewed ? ['MET-01', 'LOG-01', 'CTX-01'] : undefined
     });
     if (version === viewVersion) await openRun(runId);
     else await Promise.all([refreshNodes(), loadHistory()]);

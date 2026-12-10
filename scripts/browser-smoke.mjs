@@ -221,6 +221,36 @@ try {
     const text = await readText('#runbook-results');
     return text?.includes('DOC-05') && !text.includes('DOC-01');
   });
+  for (const [scenario, kb, metric] of [
+    ['ner_ground_fault', 'KB-09', '0x0402'],
+    ['motor_overload_trip', 'KB-10', '0x0410'],
+    ['single_relay_crc_timeout', 'KB-11', '2 个应答'],
+    ['rs485_bus_loss', 'KB-12', '0 个应答']
+  ]) {
+    await openScenario(scenario);
+    assert.ok((await readText('#triage-result')).includes(kb));
+    assert.ok((await readText('#evidence-MET-01')).includes(metric));
+    const approvalHidden = await evaluate("document.querySelector('#approval').hidden");
+    assert.equal(approvalHidden, kb === 'KB-12');
+    if (kb === 'KB-11') {
+      await click('#reviewed-evidence');
+      await click('[data-decision=approve]');
+      await recordReady();
+      assert.match(await readText('#decision'), /批准/);
+    }
+  }
+  await setValue('#runbook-scope', 'knowledge');
+  for (const [address, expected] of [['0x0402', 'KB-09'], ['0x0410', 'KB-10']]) {
+    await setValue('#runbook-query', address);
+    await click('#runbook-form button');
+    try {
+      await until('register search ' + address, async () => (await readText('#runbook-results'))?.includes(expected));
+    } catch (error) {
+      throw new Error(address + ' search results: ' + await readText('#runbook-results'), { cause: error });
+    }
+    assert.equal(await evaluate("document.querySelectorAll('#runbook-results details').length"), 1);
+  }
+  console.log('Modbus snapshots, scoped approval and exact register search: OK');
   if (mqttSmoke) {
     await until('MQTT subscription', async () => (await readText('#mqtt-state'))?.includes('已订阅'));
     const publication = start(python, ['mqtt_lab.py', '--prefix', mqttPrefix, '--code', 'MQTT_TIMEOUT']);

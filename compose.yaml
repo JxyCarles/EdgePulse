@@ -20,6 +20,7 @@ services:
       - "127.0.0.1:${EDGEPULSE_PORT:-8765}:8765"
     volumes:
       - data:/app/data
+    mem_limit: 256m
     read_only: true
     tmpfs:
       - /tmp

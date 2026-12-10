@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+from . import modbus_sim
+
 
 @dataclass(frozen=True)
 class Scenario:
@@ -55,10 +57,10 @@ SCENARIOS = {
         Scenario("near_timeout", "检索 · 近似故障码和泛词", "MQTT_TIMEOUT_EXTRA", "模拟异常超时"),
         Scenario("similar_mqtt", "检索 · PINGRESP 与 keepalive 线索", "E_UNKNOWN", "PINGRESP 未到，正在核对 keepalive"),
         Scenario("healthy", "正常心跳", "OK", "心跳正常"),
-    )
+    ) + tuple(Scenario(*row) for row in modbus_sim.SCENARIOS)
 }
 KNOWLEDGE_SCENARIOS = {"single_gateway_offline", "broker_disconnect", "heartbeat_context_missing",
-                       "near_timeout", "similar_mqtt"}
+                       "near_timeout", "similar_mqtt"} | modbus_sim.SCENARIO_IDS
 RUNBOOKS = {item.code: item for item in SCENARIOS.values() if item.runbook_id}
 
 

@@ -8,10 +8,11 @@ from tempfile import TemporaryDirectory
 from threading import Event, Thread
 import unittest
 from urllib.error import HTTPError
+from urllib.parse import quote
 from urllib.request import Request, urlopen
 
 from app import EdgePulseServer, Handler
-from edgepulse import knowledge, storage
+from edgepulse import knowledge, modbus_sim, storage
 from edgepulse.diagnosis import diagnose, new_run, verify_citations
 from edgepulse.host_alerts import HostAlerts
 from edgepulse.model import OllamaModel, Suggestion, TRIAGE_FORMAT
@@ -333,6 +334,51 @@ class EdgePulseChecks(unittest.TestCase):
         path = "/api/runs/" + result["id"]
         self.assertIn("event: done", self.request(path + "/stream")[2])
         return path, self.read_json(path)
+
+    def test_modbus_register_search_and_protection_snapshots(self):
+        for query, entry in (("0x0402", "KB-09"), ("0x0410", "KB-10"),
+                             ("零序", "KB-09"), ("热容", "KB-10")):
+            hits = self.read_json("/api/knowledge?q=" + quote(query))["items"]
+            self.assertEqual([row["id"] for row in hits], [entry])
+        for scenario, address, value, extra_key, extra_value, entry in (
+            ("ner_ground_fault", "0x0402", 420, "neutral_ground_resistance_ohm", 18, "KB-09"),
+            ("motor_overload_trip", "0x0410", 108, "phase_current_imbalance_pct", 24, "KB-10"),
+        ):
+            _, case = self.triage_run(scenario)
+            reg = case["context"]["registers"][0]
+            self.assertEqual((reg["address"], reg["value"], reg[extra_key]), (address, value, extra_value))
+            self.assertEqual(case["context"]["function_code"], "0x04")
+            self.assertEqual((case["status"], case["report"]["citations"][-1]), ("pending", entry))
+            self.assertIn(address, case["evidence"][0]["text"])
+            reg["value"] = reg["setting"]
+            result = storage.review_knowledge(self.db_path, case["samples"][-3:], case["context"], case["node"])
+            self.assertEqual(result["triage_mode"], "fallback")
+
+    def test_modbus_context_and_approval_boundary(self):
+        path, single = self.triage_run("single_relay_crc_timeout")
+        self.assertEqual((single["status"], single["report"]["citations"][-1]), ("pending", "KB-11"))
+        self.assertEqual(single["simulation_state"], "alert")
+        self.read_json(path + "/decision", {"decision": "approve"}, expected=409)
+        approved = self.read_json(path + "/decision", {
+            "decision": "approve", "reviewed_evidence": list(modbus_sim.REVIEW_EVIDENCE),
+        })
+        self.assertEqual(approved["simulation_state"], "healthy")
+        self.assertEqual(approved["approval"]["reviewed_evidence"], list(modbus_sim.REVIEW_EVIDENCE))
+        bus_path, shared = self.triage_run("rs485_bus_loss")
+        self.assertEqual((shared["status"], shared["report"]["citations"][-1]), ("observed", "KB-12"))
+        self.assertEqual(single["evidence"][1], shared["evidence"][1])
+        self.read_json(bus_path + "/decision", {
+            "decision": "approve", "reviewed_evidence": list(modbus_sim.REVIEW_EVIDENCE),
+        }, expected=409)
+        context = shared["context"]
+        context["nodes"][1]["sample_at"] = "2000-01-01T00:00:00+00:00"
+        result = storage.review_knowledge(self.db_path, shared["samples"][-3:], context, shared["node"])
+        self.assertEqual(result["triage_mode"], "fallback")
+        stale_path, _ = self.triage_run("single_relay_crc_timeout")
+        self.triage_run("rs485_bus_loss")
+        self.read_json(stale_path + "/decision", {
+            "decision": "approve", "reviewed_evidence": list(modbus_sim.REVIEW_EVIDENCE),
+        }, expected=409)
 
     def test_triage_known_and_similar_routes(self):
         self.model.called.clear()

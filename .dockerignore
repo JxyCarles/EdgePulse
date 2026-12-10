@@ -12,4 +12,6 @@
 !edgepulse-course.html
 !edgepulse/
 !edgepulse/*.py
+!demo/
+!demo/**
 edgepulse/__pycache__/

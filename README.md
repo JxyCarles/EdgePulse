@@ -1,4 +1,4 @@
-# EdgePulse
+# EdgePulse V1.0
 
 用于小服务器与网关排错演练的本地工作台。它采集服务运行环境的真实指标，运行可复现的虚拟故障，并留下可核对的证据、诊断步骤与人工审批记录。
 
@@ -6,11 +6,26 @@
 
 [v0.4 阶段 1 知识库与分诊验收](docs/acceptance-0.4-phase1.md)
 
-[v0.4 阶段 2 模型疑难分诊验收](docs/acceptance-0.4-phase2.md) · [面试走查](docs/interview-walkthrough.md)
+[P1 模型疑难分诊验收](docs/acceptance-0.4-phase2.md) · [P2 两轮消融验收](docs/acceptance-0.4-phase3.md) · [P3 工业剧本验收](docs/acceptance-0.4-modbus.md) · [V1.0 封板验收](docs/acceptance-v1-final.md) · [面试走查](docs/interview-walkthrough.md)
+
+## P2 同题消融
+
+46 道模拟窗口覆盖纯规则、规则加知识库和知识库加本机 qwen2.5:14b 三组，另有 6 道模型专项题。知识库组将单站和共享链路鉴别从 0/8 提升到 8/8。调整提示词后，26 个实际模型调用的结构与引用校验通过数从 0 增至 26。次轮 9 个窗口归档了 11 条待验证假设，诊断准确性仍需结合证据确认。这两轮评测使用 P3 之前的模型配置。[首轮逐题结果](data/eval-v2-ablation.json) · [次轮逐题结果](data/eval-v2-ablation-round2.json)
+
+## P3 工业继电器演练
+
+| 剧本 | 模拟证据 | 知识条目 |
+| --- | --- | --- |
+| `ner_ground_fault` | `0x0402` 零序电流 420 mA，高于 300 mA 定值，接地电阻 18 Ω，状态 TRIP_PENDING | KB-09 |
+| `motor_overload_trip` | `0x0410` 热容量 108%，三相电流不平衡度 24% | KB-10 |
+| `single_relay_crc_timeout` | `0x03` 从站帧校验错误或超时，同行应答 | KB-11 |
+| `rs485_bus_loss` | 同轮多个从站无应答，共享总线只读排查 | KB-12 |
+
+在工作台选择对应剧本，查看 MET-01 指标、LOG-01 日志和 CTX-01 快照。允许模拟恢复的剧本需人工确认三项证据。搜索 `0x0402` 或 `0x0410` 可验证各自的唯一知识条目，API 使用 `triage_version: 2` 提交工业剧本。
 
 ## 本机运行
 
-需要 Python 3.10 或更新版本。核心服务只使用 Python 标准库。
+需要 Python 3.10 或更新版本和支持 FTS5 trigram 的 SQLite。核心服务只使用 Python 标准库，System One 通过 EDGEPULSE_SYSTEMONE_URL 按需启用，默认关闭。
 
 ```powershell
 python verify.py
@@ -48,7 +63,7 @@ docker compose up -d --build --wait
 docker compose exec -T edgepulse python eval.py --save
 ```
 
-访问 [容器工作台](http://127.0.0.1:18765/)。把当前终端的 `EDGEPULSE_WRITE_TOKEN` 输入网页的操作令牌字段，即可提交演练或审批。写入令牌默认要求至少 16 个字符。容器使用非 root 用户，只发布到宿主机回环地址，SQLite 挂载到命名数据卷。日常停止可运行 `docker compose stop`。基础镜像固定到已验证摘要。若使用自己的 Python 镜像源，可以设置 `EDGEPULSE_PYTHON_BASE`。
+访问 [容器工作台](http://127.0.0.1:18765/)。把当前终端的 `EDGEPULSE_WRITE_TOKEN` 输入网页的操作令牌字段，即可提交演练或审批。写入令牌默认要求至少 16 个字符。容器使用非 root 用户，内存上限 256 MiB，只发布到宿主机回环地址，SQLite 挂载到命名数据卷。日常停止可运行 `docker compose stop`。基础镜像固定到已验证摘要。若使用自己的 Python 镜像源，可以设置 `EDGEPULSE_PYTHON_BASE`。
 
 部署到独立服务器时，维持一个 SQLite 工作实例，并通过受访问控制的反向代理提供 HTTPS。服务锁会阻止同一个数据库启动第二个工作实例。代理需要保留原始 Host，关闭 SSE 响应缓冲，并按来源限制访问速率。若入口使用自定义域名，通过 `--allowed-host 域名` 配置允许的 Host。EdgePulse 的写入令牌用于区分可执行操作的客户端。在共享部署中，反向代理还应保护包括历史、证据和宿主指标在内的读取接口。
 
@@ -113,11 +128,12 @@ python manage.py backup data/edgepulse-backup.sqlite3
 | `GET /api/scenarios` | 可用演练场景及实例能力 |
 | `GET /api/nodes`、`GET /api/telemetry/host` | 虚拟节点与运行环境数据 |
 | `GET /api/telemetry/mqtt` | 可选的 MQTT 订阅状态、最近心跳及活动记录 |
+| `GET /api/knowledge?q=0x0402` | 按寄存器地址、知识条目编号或词语检索 |
 | `GET /api/runbooks?q=MQTT_TIMEOUT` | 按编号、故障码或关键词查手册 |
 | `POST /api/runs` | 使用 `scenario`、`node`、可选 `triage_version`（API 缺省为 1）和 `use_model` 排队。返回 HTTP 202 和诊断 ID |
 | `GET /api/runs?status=pending&limit=20` | 最近记录筛选，通过 `next_before` 继续分页 |
 | `GET /api/runs/{id}`、`GET /api/runs/{id}/stream` | 诊断原文与 SSE 流。重连使用 `Last-Event-ID` |
-| `POST /api/runs/{id}/decision` | 提交 `decision` 与可选 `note`。同决策重试返回原结果，冲突或过期记录返回 HTTP 409 |
+| `POST /api/runs/{id}/decision` | 提交 `decision` 与可选 `note`。批准工业剧本模拟恢复时须提供 `reviewed_evidence: ["MET-01", "LOG-01", "CTX-01"]`。同决策重试返回原结果，冲突或过期记录返回 HTTP 409 |
 | `GET /api/evaluation` | 最近一次离线评测 |
 
 开启令牌后，写入请求需携带 `Authorization: Bearer <token>`。旧版 `POST /api/faults/inject` 继续支持同步创建记录与回放。

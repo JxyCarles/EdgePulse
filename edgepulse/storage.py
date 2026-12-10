@@ -4,6 +4,8 @@ from contextlib import contextmanager
 import json
 import sqlite3
 
+from .modbus_sim import REVIEW_EVIDENCE
+
 from . import knowledge
 from .catalog import FLEET
 from .diagnosis import ACTIVE_STATES, timestamp
@@ -296,7 +298,7 @@ def recover_interrupted(path):
             fail(connection, json.loads(body), "interrupted", "服务重启时本次诊断尚未完成。")
 
 
-def decide(path, run_id, decision, actor="local-operator", note=""):
+def decide(path, run_id, decision, actor="local-operator", note="", reviewed_evidence=None):
     with write_transaction(path) as connection:
         case = load_case(connection, run_id)
         if case is None:
@@ -310,14 +312,24 @@ def decide(path, run_id, decision, actor="local-operator", note=""):
         ).fetchone()
         if owner and owner[0] != run_id:
             return 409, {"error": "该节点已有更新的诊断，请从节点列表打开最新记录"}
+        if case.get("industrial_simulation") and decision == "approve":
+            if (reviewed_evidence != list(REVIEW_EVIDENCE)
+                    or not set(REVIEW_EVIDENCE) <= {item["id"] for item in case["evidence"]}
+                    or case.get("triage_mode") != "exact"
+                    or not case["kb_hits"][0].get("simulated_recovery")):
+                return 409, {"error": "请核验本轮指标、日志与上下文后批准模拟恢复"}
         case["decision"] = decision
         case["status"] = "approved" if decision == "approve" else "rejected"
         case["approval"] = {"actor": actor, "note": note, "at": timestamp()}
+        recovery_detail = "已恢复虚拟网关状态。"
         if decision == "approve":
             case["simulation_state"] = "healthy"
+            if case.get("industrial_simulation"):
+                case["approval"]["reviewed_evidence"] = reviewed_evidence
+                recovery_detail = "已恢复本次模拟继电器状态。"
         case["trace"].append({
             "stage": "审批结果",
-            "detail": "已恢复虚拟网关状态。" if decision == "approve" else "已驳回，保留告警状态。",
+            "detail": recovery_detail if decision == "approve" else "已驳回，保留告警状态。",
             "elapsed_ms": None,
         })
         update_case(connection, case)

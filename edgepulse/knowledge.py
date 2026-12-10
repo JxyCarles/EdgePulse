@@ -4,6 +4,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import re
 
+from . import modbus_sim
 from .catalog import FLEET, RUNBOOKS
 
 
@@ -41,6 +42,32 @@ SEEDS += [
           ["订阅重新建立，多台节点连续发出正常心跳，观察窗口内未再异常。"], scope="shared",
           source="EdgePulse 0.4 对照演练"),
 ]
+
+SEEDS += [
+    {**entry("KB-09", "接地保护越限", ["NER_GROUND_FAULT"], ["0x0402", "0x04", "零序"],
+             ["接地保护"], ["KB-10"], ["0x0402 零序电流超过模拟定值 300 mA"],
+             ["只读核对零序电流、接地电阻、保护定值及事件顺序。"],
+             ["人工确认告警原因并核验模拟零序电流回到定值内。"], source="Modbus 继电器仿真"),
+     "register": "0x0402", "setting": 300, "unit": "mA"},
+    {**entry("KB-10", "电机热容量越限", ["MOTOR_OVERLOAD_TRIP"], ["0x0410", "0x04", "热容"],
+             ["过载保护"], ["KB-09"], ["0x0410 热容量超过模拟定值 100%"],
+             ["只读核对热容量、三相电流与保护事件时间戳。"],
+             ["人工确认负载条件及模拟热容量回到定值内。"], source="Modbus 继电器仿真"),
+     "register": "0x0410", "setting": 100, "unit": "%"},
+    entry("KB-11", "RS485 单站轮询异常", ["RELAY_POLL_TIMEOUT"], ["0x03", "0x04", "CRC"],
+          ["单站帧超时"], ["KB-12"], ["目标站无应答且同轮其余站均正常应答"],
+          ["查看目标站事件、支线与端子检查记录。"],
+          ["人工核验目标站恢复应答且同行状态稳定。"], scope="single", source="Modbus 继电器仿真"),
+    entry("KB-12", "RS485 共享总线无应答", ["RELAY_POLL_TIMEOUT"], ["总线", "0x04", "RS485"],
+          ["多站轮询超时"], ["KB-11"], ["目标与所有同行均在同轮无应答"],
+          ["查看主站串口、隔离器状态及总线轮询记录。"],
+          ["复核多站连续轮询恢复及主站状态。"], scope="shared", source="Modbus 继电器仿真"),
+]
+for industrial_entry in SEEDS[-4:]:
+    industrial_entry["sources"] = ["modbus-simulation"]
+    industrial_entry["function_code"] = modbus_sim.READ_INPUT_REGISTERS
+    industrial_entry["simulated_recovery"] = industrial_entry["scope"] != "shared"
+
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS kb_entries (
@@ -105,6 +132,8 @@ def search(connection, query):
 
 
 def simulation_context(scenario, node):
+    if scenario in modbus_sim.SCENARIO_IDS:
+        return modbus_sim.snapshot(scenario, node)
     shared = scenario == "broker_disconnect"
     known = scenario in ("single_gateway_offline", "broker_disconnect")
     now = datetime.now(timezone.utc)
@@ -152,6 +181,13 @@ def triage(connection, samples, context, target):
     codes = {sample["code"] for sample in samples}
     logs = " ".join(sample["message"] for sample in samples).casefold()
     entries = [item for item in active_entries(connection) if context["source"] in item["sources"]]
+    if context["source"] == "modbus-simulation":
+        exact = [item for item in entries if len(codes) == 1 and codes.issubset(item["fault_codes"])
+                 and modbus_sim.matches(item, context, target)]
+        if len(exact) == 1:
+            return {"triage_mode": "exact", "kb_hits": exact, "missing_evidence": []}
+        return {"triage_mode": "fallback", "kb_hits": [],
+                "missing_evidence": ["可核验的寄存器与定值快照，或同轮从站轮询记录"]}
     scope = context_signals(context, target)
     exact = [item for item in entries if len(codes) == 1 and codes.issubset(item["fault_codes"])
              and (item["scope"] is None or item["scope"] == scope)]

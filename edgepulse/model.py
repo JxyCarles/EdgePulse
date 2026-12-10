@@ -21,6 +21,8 @@ READONLY_CHECKS = {
     "peers": "查看同组节点最近心跳及健康状态。",
     "subscription": "查看订阅连接状态和最近断连记录。",
     "metrics": "查看已有指标采样及告警阈值。",
+    "registers": "查看已归档的模拟寄存器快照及定值。",
+    "rs485_bus": "查看同轮从站应答与主站轮询记录。",
 }
 TRIAGE_FORMAT = {
     "type": "object",
@@ -103,7 +105,7 @@ class OllamaModel:
             "最后构造 citations：逐项提取 confirmed_facts 句首的观测编号（用到的 MET-01、LOG-01、CTX-01 全部列出），"
             "再加入 hypotheses 中每个非 novel 的 kb_id，合并去重。逐项复核，不能只列最后一项。"
             '结构示例（仅示意，文本和编号须取自本轮）：{"confirmed_facts":["LOG-01：已采集 3 条异常心跳日志。"],'
-            '"hypotheses":[{"kb_id":"DOC-01","statement":"可能存在心跳延迟。","verify_step":"logs"}],'
+            '"hypotheses":[{"kb_id":"DOC-01","statement":"根据本轮证据填写待核验假设。","verify_step":"logs"}],'
             '"next_readonly_check":"logs","citations":["LOG-01","DOC-01"]}',
             {"temperature": 0, "num_predict": 512, "num_ctx": 4096},
         )
