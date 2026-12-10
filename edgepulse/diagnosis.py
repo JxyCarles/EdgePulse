@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from .catalog import DEFAULT_NODE, SCENARIOS, find_runbook
 from .model import READONLY_CHECKS, TRIAGE_FORMAT
+from .systemone import pretriage
 
 
 THRESHOLD = 3
@@ -106,7 +107,14 @@ def diagnose(scenario, node=DEFAULT_NODE, *, run=None, emit=None, raw_samples=No
         case.update(confirmed_facts=facts, hypotheses=[])
         if case.get("use_model") and (result["triage_mode"] == "fallback"
                                      or (result["triage_mode"] == "similar" and len(result["kb_hits"]) > 1)):
-            case.update(suggest_triage(model, result, evidence, facts, context, record, take_model_slot))
+            assessment = pretriage(suffix, result, context)
+            if assessment is not None:
+                case["system_one"] = assessment
+                record("System One", "已评估疑难分诊的紧急度及进一步分析需求。")
+            if assessment and assessment["skip_optional_model"]:
+                case.update(engine="knowledge+systemone", model_result="system_one_fast_path")
+            else:
+                case.update(suggest_triage(model, result, evidence, facts, context, record, take_model_slot))
     else:
         suffix = samples[-streak:]
         evidence = observation_evidence(streak, suffix)
