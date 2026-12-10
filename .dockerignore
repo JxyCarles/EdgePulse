@@ -1,0 +1,15 @@
+*
+!app.py
+!eval.py
+!manage.py
+!verify.py
+!load_test.py
+!requirements-mqtt.txt
+!index.html
+!dashboard.css
+!dashboard.js
+!tutorial.html
+!edgepulse-course.html
+!edgepulse/
+!edgepulse/*.py
+edgepulse/__pycache__/

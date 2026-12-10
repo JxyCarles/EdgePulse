@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f2eb">
+  <title>一次心跳超时 · EdgePulse</title>
+  <link rel="stylesheet" href="./demo.css">
+  <script type="module" src="./demo.js"></script>
+</head>
+<body>
+  <header class="masthead">
+    <a class="brand" href="../"><span class="brand-mark" aria-hidden="true">↯</span>EdgePulse</a>
+    <a class="back" href="../">返回工作台 <span aria-hidden="true">↗</span></a>
+  </header>
+  <main>
+    <header class="intro">
+      <p class="eyebrow">交互演练 <span></span> 虚拟网关</p>
+      <h1>一次心跳超时</h1>
+      <p>当网关收不到回应，EdgePulse 怎样发现问题并协助排查？</p>
+    </header>
+    <section class="simulation" aria-label="MQTT 心跳超时演示">
+      <div class="stage" id="stage" data-phase="normal">
+        <div class="stage-header">
+          <span>系统拓扑</span>
+          <span id="scene-status" class="scene-status">通信正常</span>
+        </div>
+        <div id="scene" class="scene">
+          <div class="fallback" aria-hidden="true"><i></i><b></b><i></i><b></b><i></i></div>
+        </div>
+        <div class="node-labels">
+          <div><strong>虚拟网关</strong><small>gateway-01</small></div>
+          <div><strong>消息中转</strong><small>MQTT broker</small></div>
+          <div><strong>诊断台</strong><small>EdgePulse</small></div>
+        </div>
+        <div class="legend">
+          <span><i class="outbound"></i>心跳请求</span>
+          <span><i class="inbound"></i>心跳回应</span>
+          <span><i class="notice"></i>告警</span>
+          <span class="render-note" id="render-note" hidden>简化视图</span>
+        </div>
+      </div>
+      <div class="story">
+        <div class="story-index"><span id="step-count">01 / 05</span><button id="restart" type="button" hidden>↺ 重置</button></div>
+        <div class="story-body" aria-live="polite" aria-atomic="true">
+          <h2 id="step-title">网关收到回应</h2>
+          <p id="step-description">网关定期发送心跳。收到中转服务的回应，就说明这条通信链路畅通。</p>
+          <div class="evidence">
+            <span id="evidence-label">当前状态</span>
+            <strong id="evidence-value">请求已发送 · 回应已收到</strong>
+          </div>
+        </div>
+        <button id="advance" class="primary" type="button">模拟心跳超时 <span aria-hidden="true">→</span></button>
+        <noscript>启用 JavaScript 后即可开始演练。</noscript>
+      </div>
+      <ol class="timeline" id="timeline" aria-label="演练进度">
+        <li aria-current="step"><span>01</span>正常运行</li>
+        <li><span>02</span>心跳超时</li>
+        <li><span>03</span>发现异常</li>
+        <li><span>04</span>查看证据</li>
+        <li><span>05</span>模拟恢复</li>
+      </ol>
+    </section>
+    <p class="footnote">本页为虚拟演练。恢复操作只改变演示状态。</p>
+  </main>
+</body>
+</html>

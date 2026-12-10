@@ -1,0 +1,38 @@
+services:
+  edgepulse:
+    build:
+      context: .
+      args:
+        PYTHON_BASE: ${EDGEPULSE_PYTHON_BASE:-public.ecr.aws/docker/library/python:3.13-slim@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7}
+        INSTALL_MQTT: "${EDGEPULSE_INSTALL_MQTT:-0}"
+    environment:
+      EDGEPULSE_WRITE_TOKEN: ${EDGEPULSE_WRITE_TOKEN:?set EDGEPULSE_WRITE_TOKEN to a random value}
+      EDGEPULSE_OLLAMA_MODEL: ${EDGEPULSE_OLLAMA_MODEL:-}
+      EDGEPULSE_OLLAMA_URL: ${EDGEPULSE_OLLAMA_URL:-http://127.0.0.1:11434}
+      EDGEPULSE_MQTT_HOST: ${EDGEPULSE_MQTT_HOST:-}
+      EDGEPULSE_MQTT_PORT: "${EDGEPULSE_MQTT_PORT:-8883}"
+      EDGEPULSE_MQTT_PREFIX: ${EDGEPULSE_MQTT_PREFIX:-edgepulse/lab}
+      EDGEPULSE_MQTT_TLS: "${EDGEPULSE_MQTT_TLS:-1}"
+      EDGEPULSE_MQTT_USERNAME: ${EDGEPULSE_MQTT_USERNAME:-}
+      EDGEPULSE_MQTT_PASSWORD: ${EDGEPULSE_MQTT_PASSWORD:-}
+      EDGEPULSE_MQTT_CA: ${EDGEPULSE_MQTT_CA:-}
+    ports:
+      - "127.0.0.1:${EDGEPULSE_PORT:-8765}:8765"
+    volumes:
+      - data:/app/data
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    stop_grace_period: 55s
+
+volumes:
+  data:

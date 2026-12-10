@@ -1,0 +1,13 @@
+services:
+  broker:
+    image: public.ecr.aws/docker/library/eclipse-mosquitto:2@sha256:fa12172a051310efe5bcb7a6a11b77bd5faacb82cbacd7742aa758bf024fd8e4
+    user: "1883:1883"
+    ports:
+      - "127.0.0.1:18883:1883"
+    volumes:
+      - ./mqtt-lab.conf:/mosquitto/config/mosquitto.conf:ro
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true

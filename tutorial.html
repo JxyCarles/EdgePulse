@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>EdgePulse · 交互教程</title>
+<style>
+  :root { color-scheme:light; --ink:#172c29; --muted:#475f58; --surface:#f8f7ee; --line:#c9d6cb; --green:#175645 }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--surface); color:var(--ink); font:16px/1.75 system-ui,sans-serif }
+  main { width:min(860px,calc(100% - 36px)); margin:40px auto 80px }
+  header { padding:22px 0 }
+  h1 { font-size:clamp(2.3rem,7vw,4.7rem); letter-spacing:-.045em; line-height:1.08; margin:.22em 0 }
+  h2 { font-size:1.6rem; line-height:1.3; margin:0 0 14px }
+  h3 { margin:1.5em 0 .35em }
+  p { margin:.55em 0 1em }
+  a { color:var(--green); text-underline-offset:.2em }
+  nav, .controls { display:flex; gap:8px 16px; flex-wrap:wrap }
+  nav { border-block:1px solid var(--line); padding:14px 0 }
+  section { border-bottom:1px solid var(--line); padding:30px 0; scroll-margin-top:1rem }
+  pre { padding:14px; background:#e8eee6; overflow:auto; border-radius:7px }
+  code, kbd { font-family:Consolas,monospace }
+  button, select { font:inherit; color:var(--ink); background:#fffdf5; padding:6px 10px; border:1px solid #718b7f; border-radius:6px }
+  button { cursor:pointer }
+  button[aria-pressed="true"], .primary { background:var(--green); color:white; border-color:var(--green) }
+  :focus-visible { outline:2px solid #9e4b0c; outline-offset:3px }
+  .example { background:#e8eee6; padding:14px 16px; border-radius:8px; margin:10px 0 }
+  .example p { margin:.3em 0 }
+  summary { cursor:pointer; font-weight:600 }
+  table { width:100%; border-collapse:collapse; text-align:left }
+  th,td { padding:8px; border-bottom:1px solid var(--line); vertical-align:top }
+  th { width:30% }
+  .code-list { padding-left:24px }
+  .code-list li { margin-bottom:8px }
+</style>
+<main>
+  <header>
+    <a class="demo-link" href="http://127.0.0.1:8765/">打开本机演练台 →</a>
+    <h1>EdgePulse 交互教程</h1>
+    <p>跟着一次 MQTT 心跳超时，亲手调告警阈值、核验报告引用，再回到本机项目试一次审批。工作台另有五台虚拟网关和真实运行环境指标。</p>
+  </header>
+  <nav aria-label="教程目录">
+    <a href="#start">启动项目</a><a href="#threshold">告警实验</a><a href="#citation">引用实验</a>
+    <a href="#recovery">恢复实验</a><a href="#workflow">请求与代码</a><a href="#route">技术路线</a><a href="#check">验收练习</a>
+  </nav>
+  <section id="start">
+    <h2>启动项目</h2>
+    <p>在项目目录打开 PowerShell，执行以下命令。验收脚本覆盖请求、实时事件、审批与恢复路径。保存离线评测后，工作台会显示 50 题的逐题结果。</p>
+    <pre><code>python --version
+python verify.py
+python eval.py --save
+python app.py</code></pre>
+    <p>浏览器打开 <a class="demo-link" href="http://127.0.0.1:8765/">本机演练台</a>，依次试 MQTT 心跳超时、未知故障和正常心跳。终端内按 <kbd>Ctrl</kbd> + <kbd>C</kbd> 停止服务。</p>
+    <p>本教程可以直接双击离线打开。下方实验在浏览器内计算，与后端保存的诊断记录各自独立。</p>
+    <details><summary>查看数据保存位置和端口选项</summary>
+      <p>默认数据文件为 <code>data/edgepulse.sqlite3</code>。演练后网页地址末尾的诊断 ID 可以用于刷新回看。</p>
+      <pre><code>python app.py --port 8766 --db data/edgepulse-dev.sqlite3</code></pre>
+      <p>使用该示例时，手动访问 <code>http://127.0.0.1:8766/</code>。</p>
+    </details>
+    <details><summary>使用已有 Ollama 模型</summary>
+      <pre><code>ollama list
+python app.py --ollama-model qwen2.5:14b --model-timeout 60</code></pre>
+      <p>将命令中的模型名换成列表中的可用模型。工作台中勾选「生成模型摘要」再提交已知故障。摘要和人工核查建议会单独显示，引用无效、连接失败或超时时自动保留规则报告。用于宿主机告警的真实运行指标保留在项目实例内。</p>
+    </details>
+    <details><summary>通过真实 MQTT 消息触发告警</summary>
+      <p>按项目 README 的「MQTT 实验」启动 broker 和订阅，再在另一终端运行 <code>mqtt_lab.py</code>。这条路径记录来自 MQTT 的心跳。同一节点收到三个异常会建档，三个正常值会恢复。对比内置演练，它从实际消息生成证据，并以观察状态归档。</p>
+    </details>
+  </section>
+  <section id="threshold">
+    <h2>调阈值，观察告警何时触发</h2>
+    <p>场景的每个采样点都记录一次心跳结果。连续失败次数在正常心跳处归零。这里可以修改实验阈值，项目默认值为 3。</p>
+    <div class="controls" aria-label="心跳场景">
+      <button type="button" data-pattern="mqtt" aria-pressed="true">连续超时</button>
+      <button type="button" data-pattern="interrupted" aria-pressed="false">中间恢复</button>
+      <button type="button" data-pattern="healthy" aria-pressed="false">全部正常</button>
+    </div>
+    <p><label for="limit">告警阈值</label> <select id="limit"><option>1</option><option>2</option><option selected>3</option><option>4</option></select> 次</p>
+    <div class="example" aria-live="polite">
+      <p id="samples"></p><p id="streaks"></p><p id="alert"></p>
+    </div>
+    <details><summary>展开逐行说明</summary>
+      <ol class="code-list">
+        <li><code>streak = 0</code><br>从零开始计算这次演练的连续失败数。</li>
+        <li><code>for tick, (code, message) in enumerate(SCENARIOS[scenario], start=1):</code><br>逐条处理模拟心跳，同时给记录一个从 1 开始的序号。</li>
+        <li><code>streak = 0 if code == "OK" else streak + 1</code><br>成功时清零，异常时加一。</li>
+        <li><code>alert = streak &gt;= THRESHOLD</code><br>这次诊断只检查最后一个采样点的连续失败数。</li>
+      </ol>
+      <p>“中间恢复”在第 2 次采样出现超时，第 3 次恢复时计数归零。把阈值调到 2，再比较两种超时模式。事件持续监控可以用滑动窗口不断重复此判断，当前项目用固定的 4 条样本复现同一个诊断输入。</p>
+    </details>
+  </section>
+  <section id="citation">
+    <h2>换一组引用，观察核验结果</h2>
+    <p>试着给一份待核验的报告换引用。完整证据需要指标、日志和手册，且每个编号都要出现在本次证据里。</p>
+    <label for="evidence-case">本轮证据</label>
+    <select id="evidence-case"><option value="known">MQTT 超时</option><option value="unknown">未知故障</option></select>
+    <fieldset>
+      <legend>提交的引用</legend>
+      <label><input type="checkbox" value="MET-01" checked> MET-01 指标</label>
+      <label><input type="checkbox" value="LOG-01" checked> LOG-01 日志</label>
+      <label><input type="checkbox" value="DOC-01" checked> DOC-01 手册</label>
+      <label><input type="checkbox" value="DOC-99"> DOC-99 测试编号</label>
+    </fieldset>
+    <div class="example" aria-live="polite"><p id="available"></p><p id="verdict"></p></div>
+    <details><summary>展开逐行说明</summary>
+      <ol class="code-list">
+        <li><code>evidence_by_id = {item["id"]: item for item in evidence}</code><br>以本次取到的证据建立编号索引。</li>
+        <li><code>all(key in evidence_by_id for key in citations)</code><br>每个提交的编号都必须查得到。失败时短路返回，后面的取值也就安全了。</li>
+        <li><code>{evidence_by_id[key]["kind"] for key in citations} == {"指标", "日志", "手册"}</code><br>核对引用覆盖的类别集合是否完整。</li>
+      </ol>
+      <p>把场景切换成未知故障，再取消 DOC-01。此时编号全部真实，但缺少手册类别，仍进入证据不足分支。项目会把有效的指标和日志保留在拒答报告里。编号核验只能验证来源和类型，具体结论是否得到原文支持还需额外检查。</p>
+    </details>
+  </section>
+  <section id="recovery">
+    <h2>让运行环境告警恢复</h2>
+    <p>用内存水位实验观察告警线和恢复线。连续三个样本达到 90% 会产生告警，告警后连续三个样本低于 85% 才会恢复。</p>
+    <div class="controls">
+      <button type="button" data-memory="93">加入 93%</button>
+      <button type="button" data-memory="87">加入 87%</button>
+      <button type="button" data-memory="82">加入 82%</button>
+      <button type="button" id="reset-memory">清空样本</button>
+    </div>
+    <div class="example" aria-live="polite"><p id="memory-samples"></p><p id="memory-state"></p></div>
+    <details><summary>查看工作台怎样记录</summary>
+      <p><code>HostMonitor.sample()</code> 每两秒采集一次读数，<code>HostAlerts.consider()</code> 按指标累计满足条件的样本。数据库里每类指标最多一条活动告警，服务重启后用同一条记录接着观察。恢复时追加轨迹并保留原告警证据。</p>
+    </details>
+  </section>
+  <section id="workflow">
+    <h2>从点击按钮追到后端</h2>
+    <details open><summary>故障注入与落库</summary>
+      <p><code>dashboard.js</code> 调用 <code>POST /api/runs</code>，发送 <code>{"scenario":"mqtt_timeout","node":"gateway-03"}</code>。接口先将诊断写入 SQLite 队列，返回 HTTP 202 和记录 ID。<code>worker.py</code> 领取任务，<code>diagnosis.py</code> 计算遥测和告警，再按故障码找手册并核验引用。</p>
+    </details>
+    <details><summary>读取记录与 SSE 回放</summary>
+      <p><code>GET /api/runs/{id}</code> 读取当前状态。<code>followTrace()</code> 用 <code>EventSource</code> 订阅 <code>GET /api/runs/{id}/stream</code>。后台步骤写入数据库后即可推送。网络短断时浏览器携带上次事件序号续接。收到 <code>done</code> 后浏览器关闭连接，再读取最终报告。</p>
+      <pre><code>id: 2
+event: step
+data: {"stage":"规则","detail":"连续异常 3 次，阈值 3 次。","elapsed_ms":0.02}
+
+event: done
+data: {"id":"本次诊断的 ID"}</code></pre>
+      <p>空行标记一个 SSE 事件结束。示例耗时用于说明字段格式。演练台的诊断时间涵盖工作线程进入诊断到生成归档记录之间的步骤，包含已启用的模型调用，排队时间另由时间戳体现。</p>
+    </details>
+    <details><summary>人工审批与并发保护</summary>
+      <p><code>POST /api/runs/{id}/decision</code> 接收 <code>approve</code> 或 <code>reject</code>。<code>decide()</code> 先用 <code>BEGIN IMMEDIATE</code> 开启事务，再读取记录。只有待审批记录可变更。重复提交同一个决定时直接返回已保存结果，提交相反决定会收到 HTTP 409。</p>
+      <p>批准会把最新诊断所对应的虚拟网关状态置为正常。采样图保留注入时的观测历史，所以批准后依然能看到第 4 个采样点触发过告警。真实运行环境的告警按实测指标恢复。</p>
+    </details>
+  </section>
+  <section id="route">
+    <h2>最小项目与调研路线的对应关系</h2>
+    <table><tbody>
+      <tr><th scope="row">界面 + 接口</th><td>原生 HTML / JS + Python 标准库 HTTP 服务。保留同源 API 与 SSE 事件格式，可迁移到报告中的 Next.js / FastAPI。</td></tr>
+      <tr><th scope="row">诊断工作流</th><td>持久化队列和 Python 工作流驱动规则诊断，按需调用 Ollama 丰富报告。</td></tr>
+      <tr><th scope="row">取证与检索</th><td>五台虚拟网关和 Linux / Windows 实测指标，内置手册按精确故障码取证。MCP 提供只读查询。</td></tr>
+      <tr><th scope="row">持久化与评测</th><td>SQLite 保存诊断和审核记录，Docker Compose 支持同机部署。50 题评测衡量规则引擎的拒答、引用、耗时和 Token。</td></tr>
+    </tbody></table>
+  </section>
+  <section id="check">
+    <h2>验收练习</h2>
+    <ol>
+      <li>注入 MQTT 超时，打开 LOG-01 和 DOC-01，再批准。刷新后确认记录仍显示已批准。</li>
+      <li>重新注入 MQTT 超时，选择驳回。确认虚拟网关保留告警。</li>
+      <li>注入未知故障，再切到正常心跳。分别观察“证据不足”和“规则未触发”的轨迹差异。</li>
+    </ol>
+    <details><summary>进阶练习 · 尝试更改告警阈值</summary>
+      <p>在 <code>edgepulse/diagnosis.py</code> 找到 <code>THRESHOLD</code>，在副本上将它改成 4 并重启。预测 MQTT 超时场景会不会出现审批，再运行 <code>python eval.py</code> 检查变化影响了哪些样本。</p>
+    </details>
+  </section>
+</main>
+<script>
+  if (location.protocol === 'http:' || location.protocol === 'https:') {
+    document.querySelectorAll('.demo-link').forEach(link => { link.href = './'; });
+  }
+  const patterns = {
+    mqtt: ['正常', '超时', '超时', '超时'],
+    interrupted: ['正常', '超时', '正常', '超时'],
+    healthy: ['正常', '正常', '正常', '正常']
+  };
+  const get = id => document.getElementById(id);
+  let pattern = 'mqtt';
+
+  function renderThreshold() {
+    const samples = patterns[pattern];
+    const threshold = Number(get('limit').value);
+    let streak = 0;
+    const counts = samples.map(sample => {
+      streak = sample === '正常' ? 0 : streak + 1;
+      return streak;
+    });
+    get('samples').textContent = '心跳结果 · ' + samples.join(' → ');
+    get('streaks').textContent = '连续异常 · ' + counts.join(' → ');
+    get('alert').textContent = streak >= threshold ? '触发告警，进入取证。' : '未触发告警。';
+  }
+
+  const patternButtons = [...document.querySelectorAll('[data-pattern]')];
+  patternButtons.forEach(button => button.addEventListener('click', () => {
+    pattern = button.dataset.pattern;
+    patternButtons.forEach(item => item.setAttribute('aria-pressed', String(item === button)));
+    renderThreshold();
+  }));
+  get('limit').addEventListener('change', renderThreshold);
+
+  const checks = [...document.querySelectorAll('fieldset input')];
+  function renderCitations() {
+    const available = get('evidence-case').value === 'known'
+      ? ['MET-01', 'LOG-01', 'DOC-01'] : ['MET-01', 'LOG-01'];
+    const selected = checks.filter(check => check.checked).map(check => check.value);
+    const missing = selected.filter(id => !available.includes(id));
+    get('available').textContent = '本轮可用编号 · ' + available.join('、');
+    let verdict = '通过核验，可进入人工审批。';
+    if (missing.length) verdict = '证据不足，查不到编号 ' + missing.join('、') + '。';
+    else if (selected.length !== 3) verdict = '证据不足，指标、日志和手册三类尚未齐全。';
+    get('verdict').textContent = verdict;
+  }
+  checks.forEach(check => check.addEventListener('change', renderCitations));
+  get('evidence-case').addEventListener('change', renderCitations);
+  const memoryState = { active: false, streak: 0, values: [] };
+
+  function renderMemory() {
+    const { active, streak, values } = memoryState;
+    get('memory-samples').textContent = values.length
+      ? '最近样本 · ' + values.map(value => value + '%').join(' → ') : '等待样本';
+    get('memory-state').textContent = active
+      ? `内存告警 · 已连续 ${streak} 次低于恢复水位`
+      : `正常 · 已连续 ${streak} 次达到告警水位`;
+  }
+
+  document.querySelectorAll('[data-memory]').forEach(button => button.addEventListener('click', () => {
+    const value = Number(button.dataset.memory);
+    const continues = memoryState.active ? value < 85 : value >= 90;
+    memoryState.values = [...memoryState.values, value].slice(-6);
+    memoryState.streak = continues ? memoryState.streak + 1 : 0;
+    if (memoryState.streak === 3) {
+      memoryState.active = !memoryState.active;
+      memoryState.streak = 0;
+    }
+    renderMemory();
+  }));
+  get('reset-memory').addEventListener('click', () => {
+    Object.assign(memoryState, { active: false, streak: 0, values: [] });
+    renderMemory();
+  });
+  renderThreshold();
+  renderCitations();
+  renderMemory();
+</script>
+</html>

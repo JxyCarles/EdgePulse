@@ -1,0 +1,468 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>读懂 EdgePulse · 源码与故障实验课</title>
+<style>
+:root { color-scheme: light; --paper:#f7f7ef; --ink:#1b2f2b; --muted:#4a6058; --line:#c9d7cc; --green:#165a45; --soft:#e6eee5; --white:#fffef7; --amber:#83421e }
+* { box-sizing:border-box }
+body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.72 system-ui,sans-serif }
+a { color:var(--green); text-underline-offset:4px }
+.shell { width:min(1160px, calc(100% - 34px)); margin:auto }
+.hero { padding:35px 0 23px; border-bottom:1px solid var(--line) }
+.hero h1 { font-size:clamp(2.35rem,6vw,4.8rem); letter-spacing:-.055em; line-height:1.05; margin:.15em 0 }
+.hero p { max-width:650px; margin:.55em 0 }
+.context { color:var(--muted); font-size:.88rem }
+.pipeline { display:flex; align-items:center; flex-wrap:wrap; gap:6px 9px; margin-top:17px }
+button, select, input { font:inherit }
+button, select { color:var(--ink); background:var(--white); border:1px solid #95a99d; border-radius:6px; padding:5px 9px }
+button { cursor:pointer }
+button:hover { border-color:var(--green); background:var(--soft) }
+button[aria-current="page"], button[aria-pressed="true"], .primary { background:var(--green); color:white; border-color:var(--green) }
+:focus-visible { outline:2px solid var(--amber); outline-offset:3px }
+.layout { display:grid; grid-template-columns:225px minmax(0,1fr); gap:clamp(18px,4vw,58px); padding:24px 0 65px }
+aside { position:sticky; top:12px; align-self:start }
+aside h2 { font-size:1rem; margin:0 0 5px }
+aside nav { display:grid; gap:4px; margin-top:12px }
+aside button { text-align:left; overflow-wrap:anywhere }
+progress { width:100%; height:9px; accent-color:var(--green) }
+article { min-width:0 }
+h2 { font-size:clamp(1.65rem,4.2vw,2.55rem); letter-spacing:-.035em; line-height:1.2; margin:.12em 0 .4em }
+h3 { font-size:1.17rem; margin:1.45em 0 .3em }
+p { margin:.4em 0 .75em }
+ul { padding-left:1.35em }
+li { margin-block:.32em }
+.lead { font-size:1.13rem; color:var(--muted) }
+.source { font-size:.86rem; color:var(--muted); overflow-wrap:anywhere }
+.code { display:grid; margin:10px 0; border:1px solid var(--line); border-radius:7px; overflow:hidden }
+.code-row { display:grid; grid-template-columns:minmax(0,1.3fr) minmax(0,1fr); border-bottom:1px solid var(--line) }
+.code-row:last-child { border:0 }
+.code-row code, .code-row span { padding:8px 10px; min-width:0 }
+.code-row code { display:block; white-space:pre-wrap; overflow-wrap:anywhere; background:var(--soft); font:.86rem/1.6 Consolas,monospace }
+.code-row span { font-size:.9rem }
+.box { padding:12px 15px; background:var(--white); border:1px solid var(--line); border-radius:8px; margin-top:10px }
+.box p:last-child { margin-bottom:0 }
+.buttons { display:flex; align-items:center; flex-wrap:wrap; gap:7px; margin-bottom:8px }
+.output { white-space:pre-wrap; overflow-wrap:anywhere; padding:8px 10px; background:var(--soft); border-radius:5px; margin:8px 0 0 }
+.pitfalls { border-left:3px solid #9c6942; padding-left:15px }
+.quiz label { display:block; margin:4px 0 }
+.quiz input { accent-color:var(--green) }
+.feedback { color:var(--green); margin-top:6px }
+.lesson-footer { display:flex; justify-content:space-between; flex-wrap:wrap; gap:9px; padding-top:17px; margin-top:20px; border-top:1px solid var(--line) }
+@media (max-width:710px) {
+  .hero { padding-top:20px }
+  .layout { grid-template-columns:minmax(0,1fr); gap:23px }
+  aside { position:static }
+  aside nav { grid-template-columns:repeat(auto-fit,minmax(105px,1fr)) }
+  .code-row { grid-template-columns:minmax(0,1fr) }
+}
+</style>
+</head>
+<body>
+<header class="hero">
+  <div class="shell">
+    <div class="context">EdgePulse 0.3.0 源码阅读课</div>
+    <h1>读懂 EdgePulse</h1>
+    <p>跟着一条故障记录读项目。从浏览器提交、后台处理，到现场证据、恢复与部署。每章有源码注释、容易忽略的问题和一道自测。</p>
+    <p class="context">课程可离线运行，实验操作只改变本页的教学数据。<a href="tutorial.html">原项目操作教程</a></p>
+    <div class="pipeline" aria-label="诊断链路">
+      <button data-lesson="http">提交故障</button><span aria-hidden="true">→</span>
+      <button data-lesson="sse">接收轨迹</button><span aria-hidden="true">→</span>
+      <button data-lesson="model">核验证据</button><span aria-hidden="true">→</span>
+      <button data-lesson="sqlite">保存审批</button>
+    </div>
+  </div>
+</header>
+<main class="shell layout">
+  <aside>
+    <h2>课程目录</h2>
+    <label for="progress" class="context" id="progress-label">自测进度</label>
+    <progress id="progress" value="0"></progress>
+    <nav id="toc" aria-label="学习章节"></nav>
+  </aside>
+  <article id="lesson" tabindex="-1"></article>
+</main>
+<noscript><p class="shell">请启用 JavaScript 查看源码章节与互动实验。</p></noscript>
+<script>
+'use strict';
+const chapters = [
+  {
+    id:'http', nav:'HTTP 与任务队列', title:'一次点击，为什么会有三条请求？',
+    lead:'浏览器用 POST 提交演练，GET 读报告，另开一条 SSE 连接读过程。这三件事的时机不同。',
+    source:'edgepulse/worker.py', location:'49–56 行 · DiagnosisWorker.process',
+    code:[
+      ['    def publish(event):','为本次诊断准备一个回调。诊断函数每生成一步，就调用它。'],
+      ['        storage.append_trace(self.path, case["id"], event)','先保存事件，保证页面稍后打开也能读到。'],
+      ['        self.notify(case["id"])','数据保存后再唤醒订阅者。读者醒来时可以读取这步记录。'],
+      ['        result = diagnose(case["scenario"], case["node"], run=case, emit=publish, model=self.model)','执行规则、取证和可选模型摘要。emit 连接纯诊断逻辑与后台持久化。'],
+      ['        storage.finish(self.path, result)','写入终态和报告。']
+    ],
+    details:'POST /api/runs 返回 HTTP 202 和诊断 ID。此时任务已受理。浏览器用相同 ID 请求 GET /api/runs/{id} 和 /stream。可以从 dashboard.js 的提交处理追到 app.py 的 mutate()，再读 worker.py 的 work()。',
+    pitfalls:['界面拿到 202 就显示最终报告，会把排队误当完成。应以记录的终态判断。','本项目在重启时把原有 running 记录标记为 interrupted，保留已写入的轨迹。queued 任务仍可被领取。'],
+    lab:'http', question:['请求收到 202 和记录 ID，此时可以确认什么？',['最终报告已生成','任务已受理，可以用 ID 继续查询','虚拟网关已恢复'],1,'202 表示请求已被受理，终态与审批结果需分别查询。']
+  },
+  {
+    id:'sse', nav:'SSE 实时与续接', title:'页面断线，如何接着显示下一步？',
+    lead:'EventSource 负责连接和重连。服务端用事件编号定位重放起点，用 SQLite 保留可回读轨迹。',
+    source:'app.py', location:'192–217 行 · Handler.stream_events',
+    code:[
+      ['    last_id = self.headers.get("Last-Event-ID", "") if live else ""','实时任务重连时读取客户端最后接收的事件编号。'],
+      ['    observed = channel.snapshot()','先取通知版本，再读记录。等待时可以识别这段间隔里发生的更新。'],
+      ['            self.send_event("step", step, number if live else None)','按顺序发步骤。实时路径附带编号，归档资料仍可完整重读。'],
+      ['        if not live or case["status"] not in ACTIVE_STATES:','归档回放结束或者实时诊断达终态时发 done。'],
+      ['        observed, closed = channel.wait(observed, remaining)','等待本次运行的下一次变更或保活时点。']
+    ],
+    details:'SSE 事件由 event、data 和可选 id 组成，空行结束一帧。页面收到 done 后主动关闭连接，再读取最终记录。轻量的保活注释不属于诊断步骤。',
+    pitfalls:['启用反向代理响应缓冲，步骤可能攒到结束才一起出现。验证实时性时要证明 done 之前已经收到步骤。','仅用内存广播会丢失离线期间的步骤。项目按编号重读已提交轨迹，前端也按 ID 避免重复渲染。'],
+    lab:'sse', question:['浏览器最后接收了编号 2，服务端持有 1、2、3、4。重连后从哪条开始发步骤？',['第 2 条','第 3 条','等到全部重跑完成'],1,'Last-Event-ID 是已经接收的位置，继续发送 3、4。']
+  },
+  {
+    id:'sqlite', nav:'SQLite 并发审批', title:'两个人同时点审批，谁会成功？',
+    lead:'审批是一次状态变更。读取、判断和写入必须处在同一笔写事务里，记录也要仍然拥有当前节点。',
+    source:'edgepulse/storage.py', location:'30–33、291–316 行 · 精选语句',
+    code:[
+      ['        connection.execute("BEGIN IMMEDIATE")','进入写事务后再读，避免两个审批者同时按旧快照各自决定。'],
+      ['        if case["decision"] == decision:','同一决定的重试进入幂等分支，返回已保存的结果。'],
+      ['        if case["status"] != "pending":','终态收到相反决定时返回 409。'],
+      ['        if owner and owner[0] != run_id:','若节点已有更新的记录，历史记录无法恢复当前节点。'],
+      ['        update_case(connection, case)','写下审批决定、操作者、备注和时间。'],
+      ['        set_owned_state(connection, case, case["simulation_state"])','在同一事务内更新对应虚拟节点。']
+    ],
+    details:'WAL 改善读写共存。写事务保证写入顺序，业务条件决定哪个写入有效。服务进程锁则解决同一 SQLite 文件被两个 EdgePulse 工作实例同时持有的问题。',
+    pitfalls:['只在前端禁用按钮挡不住别的浏览器或重试请求。真正的门禁在服务端。','实测验收曾遇到 Windows 端口复用掩盖端口冲突，项目添加了独占绑定。端口检查与数据库服务锁保护的是不同资源。'],
+    lab:'race', question:['一个审批已落库，同一条记录再次提交相同决定应怎样？',['返回原结果，不追加新审批','执行第二次恢复','改为相反决定'],0,'幂等重试返回原结果。相反决定或过期记录走冲突检查。']
+  },
+  {
+    id:'telemetry', nav:'宿主机指标', title:'第一笔 CPU 采样为什么显示空值？',
+    lead:'CPU 使用率来自两次累计计数的差值。Linux 和 Windows 取数入口不同，转换后才能交给工作台。',
+    source:'edgepulse/telemetry.py', location:'56–62 行 · cpu_percent',
+    code:[
+      ['    if previous is None:', '先判断是否拥有上一笔计数。'],
+      ['        return None','用空值表达暂时无法计算。显示 0% 会让用户以为空闲。'],
+      ['    delta_total, delta_idle = total - previous[0], idle - previous[1]','本窗口的总时间与空闲时间都取差值。'],
+      ['    if not 0 <= delta_idle <= delta_total or delta_total == 0:','过滤倒退、零长度和不合理的计数。'],
+      ['    return round(100 * (delta_total - delta_idle) / delta_total, 1)','忙碌时间除以总时间，换算百分比。']
+    ],
+    details:'HostMonitor 定期采样，HostAlerts 决定是否建档。内存告警需要连续三个样本达到 90%，恢复则要连续三个样本低于 85%。这样读数在阈值周围波动时，状态不会频繁切换。',
+    pitfalls:['在容器里读到的是容器运行环境可见的数据。CPU、内存和数据卷的统计范围要在界面上说明。','用单个高读数触发，也用单个低读数恢复，会导致频繁开关告警。'],
+    lab:'cpu', question:['两次读数的总计数差 100，空闲计数差 30，CPU 使用率是多少？',['30%','70%','100%'],1,'本窗口忙碌 70，除以总差值 100，得到 70%。']
+  },
+  {
+    id:'mqtt', nav:'MQTT 心跳', title:'消息发了三遍，为什么只有两条心跳？',
+    lead:'MQTT Broker 转发设备发来的心跳。QoS 1 允许重复投递，EdgePulse 用 event_id 识别近窗口的重复消息。',
+    source:'edgepulse/mqtt_input.py', location:'79–103、174–183 行 · 精选语句',
+    code:[
+      ['        if not match or retained:','丢弃主题不匹配或订阅时重放的 retained 消息。'],
+      ['            if event_id in item.recent_ids:','同一 ID 的重复消息不会再增加异常计数。'],
+      ['            if item.last_receive is not None and now - item.last_receive >= self.stale_after:','心跳间隔过长时重置用于判定连续性的窗口。'],
+      ['        result, _ = client.subscribe(self.watch.prefix + "/+/heartbeat", qos=1)','连接建立时重新订阅。随后由订阅确认回调更新状态。']
+    ],
+    details:'超过 20 秒没收到心跳会标记过期。broker 连接不可用与设备心跳过期是不同状态。收到三个连续异常会建档，收到三个连续 OK 则恢复。MQTT 告警与内置虚拟演练在数据来源和恢复方式上分开处理。',
+    pitfalls:['TCP 或 MQTT 已连接时，仍要等 SUBACK 确认订阅。','收到保留消息不说明设备此刻在线。错误地把保留或重复消息当成连续新故障，会产生误告警。'],
+    lab:'mqtt', question:['异常消息 ID 依次为 A、A、B。项目应累计几条新的连续异常？',['1 条','2 条','3 条'],1,'第二条 A 被去重，计数来自 A 与 B。']
+  },
+  {
+    id:'model', nav:'模型与引用', title:'JSON 合法，诊断结论就可靠吗？',
+    lead:'Ollama 按结构返回摘要和下一项人工核查建议。规则先取证，模型引用再经过确定性代码检查。',
+    source:'edgepulse/diagnosis.py', location:'31–38 行 · verify_citations',
+    code:[
+      ['    evidence_by_id = {item["id"]: item for item in evidence}','只用本轮出现的证据建立索引。'],
+      ['    if len(set(citations)) != len(citations):','集合去重后长度变短，说明有重复的编号。'],
+      ['        return False','拒绝这份引用清单，保留规则报告。'],
+      ['    return all(key in evidence_by_id for key in citations) and {','要求每条引用都能在本轮取证中定位。'],
+      ['    } == {"指标", "日志", "手册"}','同时要求引用覆盖三类证据。']
+    ],
+    details:'编号核验解决来源存在性与覆盖问题。即使 MET-01、LOG-01 和 DOC-01 都是真的，还需人工对照原文，判断摘要有没有把排查线索写成已确认根因。',
+    pitfalls:['证据不足的场景需要保留已有观测，停止给出具体根因。','模型超时或引用无效时，项目保留规则报告。模型摘要与虚拟审批权限由不同逻辑决定。'],
+    lab:'model', question:['三条引用均存在且类别齐全，这一步证明什么？',['摘要每句话都准确','引用能够定位且覆盖所需类别','模型已实际恢复网关'],1,'引用校验确认来源和覆盖，语义结论仍需对照原文。']
+  },
+  {
+    id:'mcp', nav:'MCP 只读工具', title:'MCP 把什么交给 AI 客户端？',
+    lead:'本项目把节点、记录、手册和指标查询包装成五个只读工具。AI 客户端经 stdio 调用适配器，适配器再查 HTTP。',
+    source:'mcp_server.py', location:'50–55 行 · get_diagnostic',
+    code:[
+      ['@server.tool(annotations=read_only, structured_output=True)','声明只读工具并输出结构化数据。注解帮助客户端理解用途。'],
+      ['def get_diagnostic(run_id: str) -> dict[str, Any]:','定义单条诊断查询及其输入输出。'],
+      ['    if not re.fullmatch(r"[0-9a-f]{32}", run_id):','限制输入为项目接受的诊断 ID。'],
+      ['    return get_json("/api/runs/" + run_id)','服务端始终使用固定 GET 路径。']
+    ],
+    details:'可以从 list_recent_diagnostics 取得 ID，再用 get_diagnostic 读取证据。HTTP 与 MCP 返回值经过结构和范围限制。',
+    pitfalls:['readOnlyHint 是描述信息，行为边界仍由工具实现、HTTP 路由和部署权限共同决定。','stdio 服务的输出承载协议消息。调试输出应走 stderr，避免混入协议数据。'],
+    question:['哪一项直接约束这个查询工具的行为？',['readOnlyHint 本身','适配器固定走 GET 路由，且未注册写工具','客户端问候语'],1,'注解供客户端理解。实际行为由注册的工具与后端入口限制。']
+  },
+  {
+    id:'docker', nav:'Docker 与部署', title:'容器重启后，记录为什么还在？',
+    lead:'镜像负责可重建的运行环境。SQLite 放在单独的数据卷，服务存活由健康检查验证。',
+    source:'Dockerfile', location:'USER、HEALTHCHECK 与 CMD · 精选语句',
+    code:[
+      ['USER 10001:10001','以非 root 用户运行服务。数据目录的权限须与运行用户匹配。'],
+      ['HEALTHCHECK --interval=10s --timeout=3s --start-period=5s','定期调用健康检查，验证进程之外的服务就绪状态。'],
+      ['CMD ["python", "app.py", "--bind", "0.0.0.0"]','容器内部监听所有接口。Compose 端口映射把宿主机入口限制在回环地址。']
+    ],
+    details:'compose.yaml 把命名卷挂到 /app/data，SQLite 文件随数据卷保留。部署验证要写入一条记录、重启服务、重新读取同一个 ID。项目还验证了带私有 CA 的容器 MQTT TLS 连接。',
+    pitfalls:['镜像能构建、容器能启动、应用健康、数据能恢复是四个层次。应分别验证。','移除容器与移除命名卷影响不同。清理测试数据卷前要确认目标项目。'],
+    question:['要证明重启后 SQLite 记录保留，最直接的动作是什么？',['看容器进程还在','重启前写入，重启后通过同一 ID 读回','看 Dockerfile 中出现 SQLite'],1,'端到端回读可以同时检查挂载、启动和持久化数据。']
+  },
+  {
+    id:'eval', nav:'测试与评测', title:'50/50 到底覆盖了什么？',
+    lead:'规则评测、HTTP 验收、浏览器验收和并发基准回答的是不同问题。',
+    source:'eval.py', location:'62–71 行 · evaluate',
+    code:[
+      ['    for case in corpus():','依次读带预期状态的诊断窗口。'],
+      ['        run = diagnose("healthy", raw_samples=[(code, f"评测样本 {code}") for code in case.codes])','给规则引擎输入预先设定的样本序列。'],
+      ['        citations = run["report"]["citations"]','从报告取出实际引用。'],
+      ['        passed = run["status"] == case.status and correct_citations','同时检查最后的流程分支和引用。']
+    ],
+    details:'50 题由 36 个已知故障、8 个证据不足和 6 个未触发窗口组成。verify.py 单独走真实本机 HTTP，browser-smoke.mjs 检查网页行为，load_test.py 测并发提交至读回。',
+    pitfalls:['规则评测的 P95 与含 HTTP、排队、SSE 和 SQLite 的基准 P95 计时范围不同。','一次浏览器测试曾在筛选结果更新前读到旧列表。应等待目标条件成立，再断言页面内容。'],
+    lab:'eval', question:['评测 50/50 最直接证明哪件事？',['规则引擎在这组已定义样本满足预期','大模型在真实告警中有 100% 准确率','生产环境可以支持任意并发'],0,'50 道题使用预设样本验证规则。模型表现与实际容量各需独立证据。']
+  },
+  {
+    id:'read', nav:'综合读码练习', title:'从一次 MQTT 超时走完整条链路',
+    lead:'用一条历史记录把前面的章节连起来。先预测系统会发生什么，再对照工作台和源码。',
+    source:'verify.py', location:'136 行起 · 实时与模型阶段测试',
+    code:[
+      ['    def test_live_stream_arrives_before_the_model_finishes(self):','验证重点是模型未结束时，SSE 已经能交付步骤。'],
+      ['                self.assertEqual(response.readline(), b"id: 1\\n")','直接读第一条事件的编号，确认收到了实际协议数据。'],
+      ['                self.assertEqual(self.read_json(path)["status"], "running")','再从 HTTP 查到运行中状态，证明这不是诊断完成后的回放。']
+    ],
+    details:'从 dashboard.js 提交入口往下读。打开项目工作台，向虚拟网关注入 MQTT 超时，在批准后刷新并核对同一 ID。再补一个未知故障，比较归档状态和引用数量。',
+    pitfalls:['用同一个“成功”标签总结整个系统，会掩盖排队、诊断、拒答、审批和恢复等不同阶段。','如果做源码改动，使用临时数据库复跑验收。观察失败用例的预期，并解释它在保护哪条行为。'],
+    question:['要额外证明事件重连行为，哪条断言更贴切？',['页面标题仍叫 EdgePulse','携带 Last-Event-ID=2 后，第一条新步骤编号为 3','数据库文件大小增加'],1,'这个断言直接检查续接边界。页面和文件的存在无法说明回放的起点。']
+  }
+];
+
+const byId = id => document.getElementById(id);
+const passed = new Set();
+const chapterById = new Map(chapters.map(chapter => [chapter.id, chapter]));
+
+function element(tag, text = '', className = '') {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+
+function button(label, onClick) {
+  const node = element('button', label);
+  node.type = 'button';
+  node.addEventListener('click', onClick);
+  return node;
+}
+
+function go(id) {
+  if (location.hash === '#' + id) byId('lesson').focus();
+  else location.hash = id;
+}
+
+function updateProgress() {
+  const progress = byId('progress');
+  progress.max = chapters.length;
+  progress.value = passed.size;
+  byId('progress-label').textContent = `本页自测 ${passed.size}/${chapters.length}`;
+}
+
+const experiments = {
+  http({ add, show }) {
+    let stage = 0;
+    const statuses = [
+      '准备就绪 · 尚无诊断 ID。',
+      'POST /api/runs → 202 + ID\n任务已排队，报告尚未生成。',
+      'GET /api/runs/{id}/stream → step\n后台已取证，接收步骤时任务还在运行。',
+      'SSE → done\nGET /api/runs/{id} → pending\n报告已生成，接下来可审批。'
+    ];
+    add('推进一段', () => { stage = Math.min(stage + 1, 3); show(statuses[stage]); });
+    add('重置', () => { stage = 0; show(statuses[stage]); });
+    show(statuses[stage]);
+  },
+  sse({ add, show }) {
+    let cursor = 0;
+    let saved = 2;
+    let connected = true;
+    const steps = ['规则触发', '取证完成', '手册命中', '引用核验'];
+    const draw = (note = '') => show([
+      connected ? '已连接' : '离线', `浏览器位置 ${cursor} · 服务端已保存 ${saved}`, note
+    ].filter(Boolean).join('\n'));
+    function pull() {
+      if (!connected) return draw('网络断开，服务端仍可保存步骤。');
+      const next = steps.slice(cursor, saved).map((step, i) => `id: ${cursor + i + 1} · ${step}`);
+      cursor = saved;
+      draw(next.join('\n') || '没有新步骤。');
+    }
+    add('接收现有步骤', pull);
+    add('断开网络', () => { connected = false; draw(); });
+    add('后台保存两步', () => { saved = 4; draw('步骤 3、4 已提交。'); });
+    add('带编号重连', () => { connected = true; pull(); });
+    add('重置', () => { cursor = 0; saved = 2; connected = true; draw(); });
+    draw('先接收 1、2，再断线、写入、重连，观察重放从哪条开始。');
+  },
+  race({ add, show }) {
+    add('模拟分开读写', () => show('A 读取 pending → B 也读取 pending\nA 批准并写入 → B 按旧快照驳回并覆盖\n反例里，两方都以为自己的审批成功。'));
+    add('模拟单笔写事务', () => show('A 取得写事务 → 读取 pending → 批准并提交 → 200\nB 随后进入写事务 → 读到 approved → 相反决定返回 409。'));
+    add('重试 A 的批准', () => show('已保存的决定是 approve → 返回 200 和原结果，审批记录仍为 1 条。'));
+    add('尝试批准旧记录', () => show('当前节点已属于新诊断 → 旧记录即使仍为 pending，也返回 409。'));
+    show('比较相同到达顺序在两种设计下的结果。假设 A 先获得写入机会。');
+  },
+  cpu({ add, show }) {
+    add('只有第一笔', () => show('累计（总计数 1000，空闲 700）\n上一笔缺失 → 暂时无法计算，界面应留空。'));
+    add('加入第二笔', () => show('上一笔（1000，700）→ 当前（1100，730）\nΔ总计数 = 100，Δ空闲 = 30\n(100 − 30) / 100 × 100 = 70%'));
+    add('模拟计数重置', () => show('上一笔（1100，730）→ 当前（10，7）\n累计计数倒退 → 这次留空，下一次用新基线。'));
+    show('括号内分别是累计总计数与累计空闲计数。');
+  },
+  mqtt({ add, show }) {
+    let sequence = 0;
+    let streak = 0;
+    let normal = 0;
+    let age = 0;
+    let saved = new Set();
+    let alert = false;
+    let hasSample = false;
+    const draw = note => show(`${note}\n连续异常 ${streak} · 连续正常 ${normal}\n${alert ? '已有活动告警' : '无活动告警'}${hasSample && age >= 20 ? ' · 心跳过期' : ''}`);
+    function receive(id, code, retained = false) {
+      if (retained) return draw('忽略订阅时重放的保留消息。');
+      if (saved.has(id)) return draw(`忽略重复事件 ${id}。`);
+      if (hasSample && age >= 20) streak = normal = 0;
+      saved.add(id);
+      hasSample = true;
+      age = 0;
+      if (code === 'OK') {
+        streak = 0;
+        normal = Math.min(3, normal + 1);
+        if (normal === 3) alert = false;
+      } else {
+        normal = 0;
+        streak = Math.min(3, streak + 1);
+        if (streak === 3) alert = true;
+      }
+      draw(`接受事件 ${id} · ${code}`);
+    }
+    let lastFault;
+    add('发新异常', () => { lastFault = ++sequence; receive(lastFault, 'MQTT_TIMEOUT'); });
+    add('重发上一个异常 ID', () => { if (lastFault) receive(lastFault, 'MQTT_TIMEOUT'); else draw('先发送一条异常。'); });
+    add('收一条保留消息', () => receive(++sequence, 'MQTT_TIMEOUT', true));
+    add('等待 20 秒', () => { age += 20; draw('模拟时间前进，旧窗口不再算连续。已建档告警仍需正常消息恢复。'); });
+    add('发正常心跳', () => receive(++sequence, 'OK'));
+    add('重置', () => {
+      sequence = streak = normal = age = 0;
+      saved = new Set();
+      alert = hasSample = false;
+      lastFault = undefined;
+      draw('等待新消息。');
+    });
+    draw('先发三条不同 ID 的异常，再发三条正常。中间可以插入重复或过期事件。');
+  },
+  model({ add, show }) {
+    add('提交正确编号', () => show('MET-01 / LOG-01 / DOC-01 → 通过引用检查。\n报告仍需核对内容。'));
+    add('编入 DOC-99', () => show('MET-01 / LOG-01 / DOC-99 → 本轮找不到 DOC-99。\n拒收模型摘要，保留规则报告。'));
+    add('重复 LOG-01', () => show('MET-01 / LOG-01 / LOG-01 / DOC-01 → 编号重复。\n拒收模型摘要，保留规则报告。'));
+    add('编号正确，结论跳步', () => show('主张「broker 已宕机」，仍引用 MET-01 / LOG-01 / DOC-01。\n编号检查会通过。原文只说明 PINGRESP 超时，尚未证明 broker 已宕机。'));
+    show('本轮证据：指标 MET-01、日志 LOG-01、手册 DOC-01。');
+  },
+  eval({ add, show }) {
+    add('规则评测', () => show('直接运行规则函数。观察状态、引用、拒答和规则耗时。\n命令：python eval.py'));
+    add('HTTP 验收', () => show('用临时数据库走真实请求，检查并发审批、SSE 续接等行为。\n命令：python verify.py'));
+    add('浏览器验收', () => show('检查前端按钮、SSE 渲染、刷新与离线教学。需要 Node 和 Chromium。\n命令：node scripts/browser-smoke.mjs'));
+    add('并发基准', () => show('统计本机提交、等待 SSE 和读取报告的总耗时。该基准使用规则路径。\n命令：python load_test.py --requests 80 --concurrency 8'));
+    show('选择你想验证的范围，查看对应工具与命令。');
+  }
+};
+
+function makeQuiz(chapter) {
+  const [prompt, options, correct, explanation] = chapter.question;
+  const form = element('form', '', 'box quiz');
+  const fieldset = document.createElement('fieldset');
+  fieldset.append(element('legend', prompt));
+  options.forEach((option, index) => {
+    const label = element('label');
+    const radio = document.createElement('input');
+    radio.type = 'radio';
+    radio.name = 'answer';
+    radio.value = String(index);
+    label.append(radio, document.createTextNode(' ' + option));
+    fieldset.append(label);
+  });
+  const submit = element('button', '检查答案', 'primary');
+  const feedback = element('p', passed.has(chapter.id) ? '本章已通过。' : '', 'feedback');
+  feedback.setAttribute('role', 'status');
+  form.append(fieldset, submit, feedback);
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    const selected = new FormData(form).get('answer');
+    if (selected === null) feedback.textContent = '先选一个答案。';
+    else if (Number(selected) === correct) {
+      passed.add(chapter.id);
+      updateProgress();
+      feedback.textContent = '正确。' + explanation;
+    } else feedback.textContent = '再想一下。' + explanation;
+  });
+  return form;
+}
+
+function render(focus = false) {
+  const chapter = chapterById.get(location.hash.slice(1)) || chapters[0];
+  const index = chapters.indexOf(chapter);
+  const article = byId('lesson');
+  const source = element('p', '', 'source');
+  const sourceLink = element(location.protocol === 'file:' ? 'a' : 'code', chapter.source);
+  if (location.protocol === 'file:') sourceLink.href = chapter.source;
+  source.append(sourceLink, document.createTextNode(' · ' + chapter.location + ' · 部分原句节选'));
+  const code = element('div', '', 'code');
+  chapter.code.forEach(([line, note]) => {
+    const row = element('div', '', 'code-row');
+    row.append(element('code', line), element('span', note));
+    code.append(row);
+  });
+  const pitfalls = element('ul', '', 'pitfalls');
+  pitfalls.append(...chapter.pitfalls.map(item => element('li', item)));
+  article.replaceChildren(
+    element('h2', chapter.title), element('p', chapter.lead, 'lead'),
+    element('h3', '源码旁注'), source, code, element('p', chapter.details),
+    element('h3', '难点与容易忽略的问题'), pitfalls
+  );
+  if (chapter.lab) {
+    const panel = element('div', '', 'box');
+    const controls = element('div', '', 'buttons');
+    const output = element('p', '', 'output');
+    output.setAttribute('role', 'status');
+    experiments[chapter.lab]({
+      add: (label, action) => controls.append(button(label, action)),
+      show: text => { output.textContent = text; }
+    });
+    panel.append(controls, output);
+    article.append(element('h3', '动手实验'), panel);
+  }
+  if (chapter.id === 'read') {
+    const local = element('a', '打开本机工作台');
+    local.href = location.protocol === 'file:' ? 'http://127.0.0.1:8765/' : './';
+    article.append(local);
+  }
+  article.append(element('h3', '自测'), makeQuiz(chapter));
+  const footer = element('div', '', 'lesson-footer');
+  if (index > 0) footer.append(button('← ' + chapters[index - 1].nav, () => go(chapters[index - 1].id)));
+  if (index + 1 < chapters.length) footer.append(button(chapters[index + 1].nav + ' →', () => go(chapters[index + 1].id)));
+  article.append(footer);
+  for (const item of byId('toc').children) {
+    if (item.dataset.chapter === chapter.id) item.setAttribute('aria-current', 'page');
+    else item.removeAttribute('aria-current');
+  }
+  if (focus) {
+    article.focus({ preventScroll: true });
+    article.scrollIntoView({ block: 'start' });
+  }
+}
+
+for (const chapter of chapters) {
+  const item = button(chapter.nav, () => go(chapter.id));
+  item.dataset.chapter = chapter.id;
+  byId('toc').append(item);
+}
+for (const item of document.querySelectorAll('[data-lesson]')) {
+  item.addEventListener('click', () => go(item.dataset.lesson));
+}
+window.addEventListener('hashchange', () => render(true));
+updateProgress();
+render();
+</script>
+</body>
+</html>

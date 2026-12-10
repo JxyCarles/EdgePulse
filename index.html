@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EdgePulse · 网关排错演练</title>
+  <link rel="stylesheet" href="dashboard.css">
+  <script src="dashboard.js" defer></script>
+</head>
+<body>
+  <header class="site-header">
+    <div class="shell header-inner">
+      <a class="brand" href="./" aria-label="EdgePulse 首页"><span class="brand-mark">EP</span> EdgePulse</a>
+      <nav aria-label="工作台导航">
+        <a href="#fleet">节点</a><a href="#history">历史</a><a href="#runbooks">手册</a>
+        <a href="#evaluation">评测</a><a href="tutorial.html">教程 ↗</a><a href="demo/">故障演示 ↗</a>
+      </nav>
+    </div>
+  </header>
+  <main class="shell">
+    <header class="intro">
+      <div><h1>网关诊断工作台</h1><p>观察本机指标，演练虚拟设备故障，核对证据与审批记录。</p></div>
+      <span id="service-health" class="pill">正在连接</span>
+    </header>
+    <section id="host" aria-labelledby="host-title">
+      <div class="section-heading">
+        <h2 id="host-title">运行环境</h2><small id="host-source">正在采样</small>
+      </div>
+      <div class="metrics" id="host-metrics">
+        <div><span>CPU</span><strong id="cpu-value">—</strong><canvas id="cpu-trend" aria-hidden="true"></canvas></div>
+        <div><span>内存</span><strong id="memory-value">—</strong><canvas id="memory-trend" aria-hidden="true"></canvas></div>
+        <div><span>数据卷</span><strong id="disk-value">—</strong><canvas id="disk-trend" aria-hidden="true"></canvas></div>
+      </div>
+      <div id="host-alerts" class="controls"></div>
+    </section>
+    <section id="fleet" aria-labelledby="fleet-title">
+      <div class="section-heading"><h2 id="fleet-title">虚拟网关</h2><small>审批只影响当前演练节点</small></div>
+      <div id="nodes" class="nodes"></div>
+      <form id="inject-form" class="controls">
+        <label>节点 <select id="node-select" required></select></label>
+        <label>场景 <select id="scenario-select" required></select></label>
+        <label id="model-option" class="checkbox" hidden><input type="checkbox" id="use-model"> 使用模型辅助疑难分诊</label>
+        <label id="token-option" hidden>操作令牌 <input type="password" id="write-token" autocomplete="off"></label>
+        <button id="inject" class="primary" disabled>开始演练</button>
+      </form>
+      <p id="message" class="feedback" role="status">选择节点和场景，生成可回看的诊断记录。</p>
+    </section>
+    <section id="mqtt" aria-labelledby="mqtt-title" hidden>
+      <div class="section-heading"><h2 id="mqtt-title">MQTT 已接收心跳</h2><small id="mqtt-state"></small></div>
+      <div id="mqtt-nodes" class="nodes"></div>
+    </section>
+    <section id="workspace" aria-labelledby="workspace-title" hidden>
+      <div class="section-heading">
+        <h2 id="workspace-title">诊断详情</h2>
+        <div class="actions"><a id="report-download" download>导出 JSON</a><button type="button" id="replay">重播轨迹</button></div>
+      </div>
+      <p id="run-id" class="metadata"></p>
+      <div class="detail-grid">
+        <article>
+          <h3 id="report-title">诊断报告</h3>
+          <p id="report-detail"></p>
+          <div id="triage-result" class="model-summary" hidden></div>
+          <div id="citations" class="citation-list" aria-label="报告引用"></div>
+          <div id="model-summary" class="model-summary" hidden>
+            <h4>模型摘要</h4><p id="model-detail"></p><p id="model-check" hidden></p>
+            <div id="model-citations" class="citation-list" aria-label="模型摘要引用"></div>
+          </div>
+          <div id="approval" class="approval" hidden>
+            <label for="approval-note">审批备注 <small>选填，最多 240 字</small></label>
+            <input type="text" id="approval-note" maxlength="240">
+            <div class="controls">
+              <button class="primary" data-decision="approve">批准虚拟恢复</button>
+              <button data-decision="reject">驳回</button>
+            </div>
+          </div>
+          <p id="decision" class="metadata"></p>
+        </article>
+        <article>
+          <h3>诊断轨迹</h3>
+          <ol id="trace"></ol>
+        </article>
+        <article>
+          <h3 id="chart-title">连续异常心跳</h3>
+          <p class="metadata" id="threshold"></p>
+          <div class="chart" id="chart"></div>
+          <p id="node-state"></p>
+        </article>
+        <article>
+          <h3>证据原文</h3>
+          <div id="evidence"></div>
+        </article>
+      </div>
+    </section>
+    <section id="history" aria-labelledby="history-title">
+      <div class="section-heading">
+        <h2 id="history-title">诊断历史</h2>
+        <label>状态 <select id="history-filter">
+          <option value="">全部</option><option value="pending">待审批</option><option value="approved">已批准</option>
+          <option value="rejected">已驳回</option><option value="insufficient">证据不足</option>
+          <option value="healthy">未触发告警</option><option value="interrupted">已中断</option><option value="failed">失败</option>
+          <option value="observed">活动告警</option><option value="resolved">已恢复</option>
+        </select></label>
+      </div>
+      <div id="history-items"></div>
+      <button id="history-more" type="button" hidden>加载更多</button>
+    </section>
+    <section id="runbooks" aria-labelledby="runbooks-title">
+      <div class="section-heading"><h2 id="runbooks-title">故障手册</h2></div>
+      <form id="runbook-form" class="controls" role="search">
+        <label>范围 <select id="runbook-scope">
+          <option value="knowledge">v0.4 知识库</option><option value="runbooks">原有手册与运行环境手册</option>
+        </select></label>
+        <label>手册编号、故障码或关键词 <input id="runbook-query" type="search" maxlength="100"></label>
+        <button>搜索手册</button>
+      </form>
+      <div id="runbook-results"></div>
+    </section>
+    <section id="evaluation" aria-labelledby="evaluation-title">
+      <div class="section-heading"><h2 id="evaluation-title">离线评测</h2><small id="evaluation-date"></small></div>
+      <p id="evaluation-summary">运行 <code>python eval.py --save</code> 后可在此查看结果。</p>
+      <div id="evaluation-cases"></div>
+    </section>
+  </main>
+</body>
+</html>
